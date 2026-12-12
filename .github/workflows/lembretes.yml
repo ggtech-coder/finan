@@ -1,0 +1,24 @@
+name: Lembretes diários (push)
+
+on:
+  schedule:
+    - cron: '0 11 * * *'   # todo dia às 08:00 (horário de Brasília)
+  workflow_dispatch:        # permite rodar manualmente pela aba Actions
+
+jobs:
+  enviar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Instalar dependências
+        working-directory: scripts
+        run: npm install --omit=dev --no-audit --no-fund
+      - name: Enviar notificações
+        working-directory: scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          APP_URL: ${{ vars.APP_URL }}
+        run: node send-reminders.js
