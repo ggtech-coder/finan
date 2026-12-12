@@ -11,7 +11,7 @@ const firebaseConfig = {
 // Chave pública "Web Push" (VAPID) para notificações no celular.
 // Firebase Console → Configurações do projeto → Cloud Messaging → Certificados push da Web → Gerar par de chaves.
 // Cole aqui a chave gerada. Enquanto estiver vazia, o botão de notificações fica desativado.
-const FCM_VAPID_KEY = "";
+const FCM_VAPID_KEY = "BGldXuO2EobAZwKynWq8IzDbSUbFZBNiYeUXI9cHQKIA0OaQul7hxIeuCSDYDyRKgwJgcL9GoncyClrHq8_h_gg";
 
 // Conta administradora (backup/importação/migração). Guardamos apenas o hash SHA-256
 // do e-mail para não expor o endereço no código público.
