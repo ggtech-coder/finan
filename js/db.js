@@ -1,113 +1,97 @@
-// DB — Firebase Firestore with localStorage fallback
+// DB — Firestore, com os dados isolados por casal: households/{id}/{coleção}
 window.DB = (() => {
-  let db = null;
-  try {
-    if (typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length > 0) {
-      db = firebase.firestore();
-    }
-  } catch(e) { db = null; }
+  const fs = (typeof firebase !== 'undefined') ? firebase.firestore() : null;
+  let hid = null;
+  const cache = {};
+  const unsubs = [];
 
-  const COLS = {
-    transactions: 'transactions',
-    goals: 'goals',
-    patrimony: 'patrimony'
-  };
+  const FV = () => firebase.firestore.FieldValue;
+  const householdRef = () => fs.collection('households').doc(hid);
+  const col = c => householdRef().collection(c);
 
-  // LS helpers
-  const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k) ?? JSON.stringify(d)); } catch(e){ return d; } };
-  const lsSet = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+  function setHousehold(id) { hid = id; }
+  function householdId() { return hid; }
 
-  // listeners registry
-  const listeners = {};
-
-  function on(col, cb) {
-    if (!listeners[col]) listeners[col] = [];
-    listeners[col].push(cb);
-    if (db) {
-      db.collection(col).onSnapshot(snap => {
-        const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        lsSet(col, docs);
-        (listeners[col] || []).forEach(fn => fn(docs));
-      });
-    } else {
-      cb(lsGet(col, []));
-    }
+  function on(c, cb) {
+    const u = col(c).onSnapshot(snap => {
+      cache[c] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      cb(cache[c]);
+    }, err => {
+      console.error('[DB]', c, err);
+      App.UI && App.UI.toast('Sem permissão para acessar os dados.', 'error');
+    });
+    unsubs.push(u);
   }
 
-  async function getAll(col) {
-    if (db) {
-      try {
-        const snap = await db.collection(col).get();
-        return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      } catch(e) {}
-    }
-    return lsGet(col, []);
+  async function getAll(c) {
+    if (cache[c]) return cache[c];
+    const snap = await col(c).get();
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
   }
 
-  async function add(col, data) {
+  async function add(c, data) {
     const doc = { ...data, createdAt: new Date().toISOString() };
-    if (db) {
-      try {
-        const ref = await db.collection(col).add(doc);
-        doc.id = ref.id;
-        return doc;
-      } catch(e) {}
+    const ref = await col(c).add(doc);
+    return { id: ref.id, ...doc };
+  }
+  const update = (c, id, data) => col(c).doc(id).update(data);
+  const remove = (c, id) => col(c).doc(id).delete();
+
+  // Várias escritas de uma vez (lotes de até 400 operações)
+  async function batchWrite(ops) {
+    for (let i = 0; i < ops.length; i += 400) {
+      const b = fs.batch();
+      ops.slice(i, i + 400).forEach(op => {
+        if (op.type === 'set') b.set(op.ref, op.data, { merge: !!op.merge });
+        else if (op.type === 'update') b.update(op.ref, op.data);
+        else if (op.type === 'delete') b.delete(op.ref);
+      });
+      await b.commit();
     }
-    const all = lsGet(col, []);
-    doc.id = 'ls_' + Date.now() + '_' + Math.random().toString(36).slice(2);
-    all.push(doc);
-    lsSet(col, all);
-    _notify(col, all);
-    return doc;
   }
 
-  async function update(col, id, data) {
-    if (db) {
-      try {
-        await db.collection(col).doc(id).update(data);
-        return;
-      } catch(e) {}
-    }
-    const all = lsGet(col, []);
-    const idx = all.findIndex(x => x.id === id);
-    if (idx !== -1) { all[idx] = { ...all[idx], ...data }; lsSet(col, all); _notify(col, all); }
-  }
+  const updateHousehold = data => householdRef().update(data);
 
-  async function remove(col, id) {
-    if (db) {
-      try { await db.collection(col).doc(id).delete(); return; } catch(e) {}
-    }
-    const all = lsGet(col, []).filter(x => x.id !== id);
-    lsSet(col, all);
-    _notify(col, all);
-  }
-
-  function _notify(col, docs) {
-    (listeners[col] || []).forEach(fn => fn(docs));
-  }
+  const COLLECTIONS = ['transactions', 'goals', 'patrimony', 'cards'];
 
   async function exportAll() {
-    const [t, g, p] = await Promise.all([getAll('transactions'), getAll('goals'), getAll('patrimony')]);
-    return { transactions: t, goals: g, patrimony: p, exportedAt: new Date().toISOString() };
+    const out = { exportedAt: new Date().toISOString(), householdId: hid };
+    const h = await householdRef().get();
+    const { members, ...household } = h.data() || {};
+    out.household = household;
+    for (const c of COLLECTIONS) out[c] = await getAll(c);
+    return out;
   }
 
-  async function importAll(data) {
-    for (const col of ['transactions','goals','patrimony']) {
-      if (!Array.isArray(data[col])) continue;
-      if (db) {
-        const batch = db.batch();
-        data[col].forEach(item => {
-          const { id, ...rest } = item;
-          const ref = id ? db.collection(col).doc(id) : db.collection(col).doc();
-          batch.set(ref, rest);
-        });
-        try { await batch.commit(); } catch(e) {}
-      } else {
-        lsSet(col, data[col]);
-        _notify(col, data[col]);
-      }
+  // Importa um backup. personMap converte ids antigos (ex.: 'guilherme' → 'p1').
+  async function importAll(data, personMap = {}) {
+    const ops = [];
+    for (const c of COLLECTIONS) {
+      if (!Array.isArray(data[c])) continue;
+      data[c].forEach(item => {
+        const { id, ...rest } = item;
+        if (rest.person && personMap[rest.person]) rest.person = personMap[rest.person];
+        if (rest.paidBy && personMap[rest.paidBy]) rest.paidBy = personMap[rest.paidBy];
+        if (rest.owner && personMap[rest.owner]) rest.owner = personMap[rest.owner];
+        ops.push({ type: 'set', ref: id ? col(c).doc(String(id)) : col(c).doc(), data: rest });
+      });
     }
+    await batchWrite(ops);
+    return ops.length;
   }
 
-  return { on, getAll, add, update, remove, exportAll, importAll, COLS };
+  // Apaga todos os dados do casal (usado na exclusão de conta)
+  async function wipeHousehold() {
+    const ops = [];
+    for (const c of COLLECTIONS) {
+      const snap = await col(c).get();
+      snap.docs.forEach(d => ops.push({ type: 'delete', ref: d.ref }));
+    }
+    await batchWrite(ops);
+  }
+
+  function stopAll() { unsubs.splice(0).forEach(u => { try { u(); } catch (e) {} }); }
+
+  return { fs, FV, setHousehold, householdId, householdRef, col, on, getAll, add, update, remove,
+           batchWrite, updateHousehold, exportAll, importAll, wipeHousehold, stopAll, COLLECTIONS };
 })();

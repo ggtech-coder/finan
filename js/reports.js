@@ -1,7 +1,9 @@
 App.Reports = (() => {
   let charts = {};
+  const COLORS = ['#5B4BF5','#10B981','#0EA5E9','#F59E0B','#EC4899','#8B5CF6','#14B8A6','#F97316','#EF4444','#64748B'];
 
   function load() {
+    if (typeof Chart === 'undefined') return;
     const all = App.Transactions ? App.Transactions.getAll() : [];
     renderIncomeExpense(all);
     renderByCategory(all);
@@ -10,27 +12,30 @@ App.Reports = (() => {
     renderMonthlyBalance(all);
   }
 
-  function destroyChart(id) {
-    if (charts[id]) { charts[id].destroy(); delete charts[id]; }
-  }
+  function destroyChart(id) { if (charts[id]) { charts[id].destroy(); delete charts[id]; } }
+
+  const shortLabel = m => {
+    const [y, mo] = m.split('-').map(Number);
+    return new Date(y, mo - 1, 1).toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '') + '/' + String(y).slice(2);
+  };
+  const sumBy = (all, type, m) => all.filter(t=>t.type===type && Utils.txMonth(t)===m).reduce((a,b)=>a+Number(b.value||0),0);
 
   function renderIncomeExpense(all) {
     destroyChart('ie');
     const canvas = document.getElementById('chartIncomeExpense');
     if (!canvas) return;
+    const th = Utils.chartTheme();
     const months = getLast12Months();
-    const incomes = months.map(m => all.filter(t=>t.type==='income'&&Utils.monthKey(t.date||t.dueDate)===m).reduce((a,b)=>a+Number(b.value||0),0));
-    const expenses = months.map(m => all.filter(t=>t.type==='expense'&&Utils.monthKey(t.date||t.dueDate)===m).reduce((a,b)=>a+Number(b.value||0),0));
     charts['ie'] = new Chart(canvas.getContext('2d'), {
       type: 'bar',
       data: {
-        labels: months.map(m => Utils.monthLabel(m).replace(' de ', '/').slice(0,8)),
+        labels: months.map(shortLabel),
         datasets: [
-          { label: 'Entradas', data: incomes, backgroundColor: '#10b981', borderRadius: 4 },
-          { label: 'Saídas', data: expenses, backgroundColor: '#ef4444', borderRadius: 4 }
+          { label: 'Entradas', data: months.map(m => sumBy(all,'income',m)), backgroundColor: th.success, borderRadius: 6, borderSkipped: false, maxBarThickness: 22 },
+          { label: 'Saídas',   data: months.map(m => sumBy(all,'expense',m)), backgroundColor: th.danger, borderRadius: 6, borderSkipped: false, maxBarThickness: 22 }
         ]
       },
-      options: chartOpts()
+      options: axisOpts(th)
     });
   }
 
@@ -38,22 +43,20 @@ App.Reports = (() => {
     destroyChart('cat');
     const canvas = document.getElementById('chartByCategory');
     if (!canvas) return;
+    const th = Utils.chartTheme();
     const month = App.currentMonth || Utils.currentMonthKey();
-    const expenses = all.filter(t=>t.type==='expense'&&Utils.monthKey(t.date||t.dueDate)===month);
     const bycat = {};
-    expenses.forEach(t => {
-      const k = Utils.catLabel(t.category);
-      bycat[k] = (bycat[k]||0) + Number(t.value||0);
+    all.filter(t=>t.type==='expense'&&Utils.txMonth(t)===month).forEach(t => {
+      bycat[t.category || 'outros'] = (bycat[t.category || 'outros']||0) + Number(t.value||0);
     });
-    const labels = Object.keys(bycat);
-    const data = labels.map(k=>bycat[k]);
+    const keys = Object.keys(bycat).sort((a,b)=>bycat[b]-bycat[a]);
     charts['cat'] = new Chart(canvas.getContext('2d'), {
       type: 'doughnut',
       data: {
-        labels,
-        datasets: [{ data, backgroundColor: COLORS.slice(0, labels.length), borderWidth: 0 }]
+        labels: keys.map(Utils.catLabel),
+        datasets: [{ data: keys.map(k=>bycat[k]), backgroundColor: keys.map(k => Utils.catMeta(k).color), borderWidth: 3, borderColor: th.surface, hoverOffset: 6 }]
       },
-      options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { color: '#e2e8f0', padding: 10 } } } }
+      options: pieOpts(th, '68%')
     });
   }
 
@@ -61,16 +64,26 @@ App.Reports = (() => {
     destroyChart('person');
     const canvas = document.getElementById('chartByPerson');
     if (!canvas) return;
+    const th = Utils.chartTheme();
     const month = App.currentMonth || Utils.currentMonthKey();
-    const persons = ['casal','guilherme','andressa'];
-    const data = persons.map(p => all.filter(t=>t.type==='expense'&&t.person===p&&Utils.monthKey(t.date||t.dueDate)===month).reduce((a,b)=>a+Number(b.value||0),0));
+    const persons = Utils.PERSONS;
+    const data = persons.map(p => all.filter(t=>t.type==='expense'&&t.person===p&&Utils.txMonth(t)===month).reduce((a,b)=>a+Number(b.value||0),0));
+    const opts = axisOpts(th);
+    opts.indexAxis = 'y';
+    opts.plugins.legend = { display: false };
+    opts.plugins.tooltip.callbacks.label = c => ' ' + Utils.money(c.parsed.x);
+    [opts.scales.x, opts.scales.y] = [opts.scales.y, opts.scales.x];
+    opts.scales.x.ticks.maxRotation = 0;
+    opts.scales.x.ticks.maxTicksLimit = 5;
+    opts.scales.x.grid = { color: th.grid };
+    opts.scales.y.grid = { display: false };
     charts['person'] = new Chart(canvas.getContext('2d'), {
       type: 'bar',
       data: {
-        labels: ['Casal','Guilherme','Andressa'],
-        datasets: [{ label: 'Gastos', data, backgroundColor: ['#7C3AED','#3b82f6','#ec4899'], borderRadius: 6 }]
+        labels: persons.map(Utils.personLabel),
+        datasets: [{ label: 'Gastos', data, backgroundColor: persons.map(Utils.personColor), borderRadius: 8, borderSkipped: false, maxBarThickness: 34 }]
       },
-      options: chartOpts()
+      options: opts
     });
   }
 
@@ -79,18 +92,20 @@ App.Reports = (() => {
     const canvas = document.getElementById('chartPatrimony');
     if (!canvas) return;
     DB.getAll('patrimony').then(items => {
+      destroyChart('pat');
+      const th = Utils.chartTheme();
+      const types = (App.Patrimony && App.Patrimony.TYPES) || [];
       const byType = {};
       items.forEach(i => { byType[i.type] = (byType[i.type]||0) + Number(i.value||0); });
-      const labels = Object.keys(byType).map(k => {
-        return { conta_corrente:'Conta', poupanca:'Poupança', investimento:'Investimento', fgts:'FGTS', veiculo:'Veículo', imovel:'Imóvel', outros:'Outros' }[k] || k;
-      });
+      const keys = Object.keys(byType);
+      const meta = k => types.find(t => t.value === k) || { label: k, color: '#64748B' };
       charts['pat'] = new Chart(canvas.getContext('2d'), {
-        type: 'pie',
+        type: 'doughnut',
         data: {
-          labels,
-          datasets: [{ data: Object.values(byType), backgroundColor: COLORS.slice(0, labels.length), borderWidth: 0 }]
+          labels: keys.map(k => meta(k).label),
+          datasets: [{ data: keys.map(k => byType[k]), backgroundColor: keys.map(k => meta(k).color), borderWidth: 3, borderColor: th.surface, hoverOffset: 6 }]
         },
-        options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { color: '#e2e8f0', padding: 8 } } } }
+        options: pieOpts(th, '68%')
       });
     });
   }
@@ -99,19 +114,23 @@ App.Reports = (() => {
     destroyChart('bal');
     const canvas = document.getElementById('chartMonthlyBalance');
     if (!canvas) return;
+    const th = Utils.chartTheme();
     const months = getLast12Months();
-    const balances = months.map(m => {
-      const inc = all.filter(t=>t.type==='income'&&Utils.monthKey(t.date||t.dueDate)===m).reduce((a,b)=>a+Number(b.value||0),0);
-      const exp = all.filter(t=>t.type==='expense'&&Utils.monthKey(t.date||t.dueDate)===m).reduce((a,b)=>a+Number(b.value||0),0);
-      return inc - exp;
-    });
-    charts['bal'] = new Chart(canvas.getContext('2d'), {
+    const balances = months.map(m => sumBy(all,'income',m) - sumBy(all,'expense',m));
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 0, 260);
+    grad.addColorStop(0, th.primary + '55');
+    grad.addColorStop(1, th.primary + '00');
+    const opts = axisOpts(th);
+    opts.plugins.legend = { display: false };
+    charts['bal'] = new Chart(ctx, {
       type: 'line',
       data: {
-        labels: months.map(m => Utils.monthLabel(m).replace(' de ', '/').slice(0,8)),
-        datasets: [{ label: 'Saldo', data: balances, borderColor: '#7C3AED', backgroundColor: 'rgba(124,58,237,0.15)', fill: true, tension: 0.4, pointRadius: 4 }]
+        labels: months.map(shortLabel),
+        datasets: [{ label: 'Saldo', data: balances, borderColor: th.primary, backgroundColor: grad, fill: true, tension: 0.4,
+          borderWidth: 2.5, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: th.primary }]
       },
-      options: chartOpts()
+      options: opts
     });
   }
 
@@ -120,23 +139,34 @@ App.Reports = (() => {
     const now = new Date();
     for (let i = 11; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      months.push(d.toISOString().slice(0,7));
+      months.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`);
     }
     return months;
   }
 
-  function chartOpts() {
+  function axisOpts(th) {
     return {
-      responsive: true,
-      plugins: { legend: { labels: { color: '#e2e8f0' } } },
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'top', align: 'end', labels: { color: th.text } },
+        tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${Utils.money(c.parsed.y)}` } }
+      },
       scales: {
-        y: { ticks: { color: '#94a3b8', callback: v => 'R$' + v.toLocaleString('pt-BR') }, grid: { color: 'rgba(255,255,255,0.05)' } },
-        x: { ticks: { color: '#94a3b8' }, grid: { display: false } }
+        y: { border: { display: false }, ticks: { color: th.text, callback: v => 'R$ ' + Number(v).toLocaleString('pt-BR', { notation: 'compact' }) }, grid: { color: th.grid } },
+        x: { border: { display: false }, ticks: { color: th.text }, grid: { display: false } }
       }
     };
   }
 
-  const COLORS = ['#7C3AED','#10b981','#3b82f6','#f59e0b','#ec4899','#06b6d4','#84cc16','#f97316','#8b5cf6','#14b8a6'];
+  function pieOpts(th, cutout) {
+    return {
+      cutout,
+      plugins: {
+        legend: { position: 'right', labels: { color: th.text } },
+        tooltip: { callbacks: { label: c => ` ${c.label}: ${Utils.money(c.parsed)}` } }
+      }
+    };
+  }
 
   return { load };
 })();

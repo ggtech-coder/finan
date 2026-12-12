@@ -1,0 +1,55 @@
+rules_version = '2';
+// Regras de segurança do FinançasCasal
+// Publique em: Firebase Console → Firestore Database → Regras (cole este conteúdo e clique em Publicar)
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function household(hid) { return get(/databases/$(database)/documents/households/$(hid)).data; }
+    function isMember(hid) { return signedIn() && request.auth.uid in household(hid).members; }
+
+    // Perfil do usuário: só o próprio dono
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Convites: qualquer usuário logado lê UM convite se souber o código (não pode listar)
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow create: if signedIn() && isMember(request.resource.data.hid);
+      allow delete: if signedIn() && isMember(resource.data.hid);
+    }
+
+    // Conta do casal
+    match /households/{hid} {
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.members == [request.auth.uid];
+
+      allow read, delete: if signedIn() && request.auth.uid in resource.data.members;
+
+      allow update: if signedIn() && (
+        // membros podem editar
+        request.auth.uid in resource.data.members
+        // ou: entrar na conta com um convite válido (máximo 2 pessoas)
+        || (
+          !(request.auth.uid in resource.data.members)
+          && resource.data.members.size() < 2
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'joinCode'])
+          && request.resource.data.members == resource.data.members.concat([request.auth.uid])
+          && get(/databases/$(database)/documents/invites/$(request.resource.data.joinCode)).data.hid == hid
+        )
+      );
+
+      // Lançamentos, metas, patrimônio, cartões...
+      match /{collection}/{docId} {
+        allow read, write: if isMember(hid);
+      }
+    }
+
+    // Qualquer outra coisa (inclui as coleções da versão antiga) fica bloqueada
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,136 +1,137 @@
 // ===== App Main =====
-document.addEventListener('DOMContentLoaded', () => {
-  // Month navigation
-  App.currentMonth = Utils.currentMonthKey();
+App.currentMonth = Utils.currentMonthKey();
+App.currentTab = 'dashboard';
 
+// Chamado pelo App.Auth quando o usuário está logado e a conta do casal carregou
+App.start = function () {
+  App.Transactions.init();
+  App.Goals.init();
+  App.Patrimony.init();
+  App.Cards.init();
+  App.Backup.init();
+  App.Dashboard.load();
+  App.Insights.load();
+  App.Calendar.load();
+  App.Notify.listenForeground();
+  setTimeout(() => App.Notify.localDailyReminder(), 4000);
+};
+
+// Mudou nome/cores/orçamento/divisão → redesenha o que depende disso
+App.onHouseholdChange = function () {
+  App.Transactions.renderAll();
+  App.Budget.render();
+  App.Cards.render();
+  App.Dashboard.refresh();
+  App.Insights.load();
+  if (App.currentTab === 'config') App.Settings.render();
+  if (App.currentTab === 'relatorios') App.Reports.load();
+};
+
+document.addEventListener('DOMContentLoaded', () => {
   const monthLabel = document.getElementById('monthLabel');
   function updateMonthLabel() {
     if (monthLabel) monthLabel.textContent = Utils.monthLabel(App.currentMonth);
   }
   updateMonthLabel();
 
-  document.getElementById('btnPrevMonth')?.addEventListener('click', () => {
+  function changeMonth(delta) {
     const [y, m] = App.currentMonth.split('-').map(Number);
-    const d = new Date(y, m - 2, 1);
-    App.currentMonth = d.toISOString().slice(0, 7);
+    const d = new Date(y, m - 1 + delta, 1);
+    App.currentMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     updateMonthLabel();
     App.Transactions.renderAll();
     App.Dashboard.refresh();
     App.Insights.load();
     App.Calendar.render();
-  });
+    App.Budget.render();
+    App.Cards.render();
+    if (App.currentTab === 'relatorios') App.Reports.load();
+  }
+  document.getElementById('btnPrevMonth')?.addEventListener('click', () => changeMonth(-1));
+  document.getElementById('btnNextMonth')?.addEventListener('click', () => changeMonth(1));
 
-  document.getElementById('btnNextMonth')?.addEventListener('click', () => {
-    const [y, m] = App.currentMonth.split('-').map(Number);
-    const d = new Date(y, m, 1);
-    App.currentMonth = d.toISOString().slice(0, 7);
-    updateMonthLabel();
-    App.Transactions.renderAll();
-    App.Dashboard.refresh();
-    App.Insights.load();
-    App.Calendar.render();
-  });
+  // ── Sidebar ──────────────────────────────────────────────
+  const sidebar = document.getElementById('sidebar');
+  const collapseBtn = document.getElementById('sidebarCollapseBtn');
+  const overlay = document.getElementById('sidebarOverlay');
+  const isDesktop = () => window.innerWidth >= 769;
 
-  // Tab navigation
+  function openSidebar()  { sidebar?.classList.add('open');    overlay?.classList.add('active'); }
+  function closeSidebar() { sidebar?.classList.remove('open'); overlay?.classList.remove('active'); }
+
   document.querySelectorAll('[data-tab]').forEach(b => {
     b.addEventListener('click', e => {
       e.preventDefault();
       App.UI.setTab(b.dataset.tab);
+      if (!isDesktop()) closeSidebar();
     });
   });
 
-  // ── Sidebar: hamburger + overlay + botão collapse ──────────────
-  const sidebar = document.getElementById('sidebar');
-  const collapseBtn = document.getElementById('sidebarCollapseBtn');
-  const overlay = document.getElementById('sidebarOverlay');
-
-  const isDesktop = () => window.innerWidth >= 769;
-
-  function openSidebar() {
-    sidebar?.classList.add('open');
-    overlay?.classList.add('active');
-  }
-  function closeSidebar() {
-    sidebar?.classList.remove('open');
-    overlay?.classList.remove('active');
-  }
-
-  // Hamburger (mobile): abre sidebar
   document.getElementById('hamburger')?.addEventListener('click', openSidebar);
-
-  // Overlay: fecha sidebar ao clicar fora
+  document.getElementById('bnavMore')?.addEventListener('click', e => { e.preventDefault(); openSidebar(); });
   overlay?.addEventListener('click', closeSidebar);
 
-  // Botão ‹/›: comportamento duplo
-  //   Mobile  → fecha a sidebar (igual a clicar fora)
-  //   Desktop → colapsa / expande sidebar
   function setSidebarCollapsed(collapsed) {
     sidebar?.classList.toggle('collapsed', collapsed);
-    if (collapseBtn) {
-      collapseBtn.textContent = collapsed ? '›' : '‹';
-      collapseBtn.title       = collapsed ? 'Expandir menu' : 'Recolher menu';
-    }
-    localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0');
+    if (collapseBtn) collapseBtn.title = collapsed ? 'Expandir menu' : 'Recolher menu';
+    try { localStorage.setItem('sidebarCollapsed', collapsed ? '1' : '0'); } catch(e) {}
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 280);
   }
-
   collapseBtn?.addEventListener('click', () => {
-    if (!isDesktop()) {
-      closeSidebar(); // mobile: só fecha
-    } else {
-      setSidebarCollapsed(!sidebar?.classList.contains('collapsed'));
-    }
+    if (!isDesktop()) closeSidebar();
+    else setSidebarCollapsed(!sidebar?.classList.contains('collapsed'));
   });
-
-  // Restaura collapse salvo (só desktop)
-  if (isDesktop() && localStorage.getItem('sidebarCollapsed') === '1') {
-    setSidebarCollapsed(true);
-  }
-
-  // Se redimensionar de desktop → mobile, limpa collapse
+  try {
+    if (isDesktop() && localStorage.getItem('sidebarCollapsed') === '1') setSidebarCollapsed(true);
+  } catch(e) {}
   window.addEventListener('resize', () => {
-    if (!isDesktop()) {
-      sidebar?.classList.remove('collapsed');
-      closeSidebar();
-    }
+    if (!isDesktop()) sidebar?.classList.remove('collapsed');
+    else closeSidebar();
   });
 
-  // Alerts bell
-  document.getElementById('alertBell')?.addEventListener('click', () => {
-    const panel = document.getElementById('alertPanel');
+  document.getElementById('themeToggle')?.addEventListener('click', () => App.UI.toggleTheme());
+  document.getElementById('fabAdd')?.addEventListener('click', () => App.Transactions.quickAdd());
+
+  // ── Alertas ───────────────────────────────────────────────
+  const panel = document.getElementById('alertPanel');
+  document.getElementById('alertBell')?.addEventListener('click', e => {
+    e.stopPropagation();
     if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
   });
-
-  // Init modules
-  App.Alerts = {
-    refresh() {
-      const all = App.Transactions ? App.Transactions.getAll() : [];
-      const today = new Date();
-      const in7 = new Date(); in7.setDate(today.getDate() + 7);
-
-      const overdue = all.filter(t => t.status === 'overdue');
-      const todayDue = all.filter(t => t.type==='expense' && t.status==='pending' && t.dueDate && Utils.parseDate(t.dueDate)?.toDateString()===today.toDateString());
-      const weekDue = all.filter(t => t.type==='expense' && t.status==='pending' && t.dueDate && Utils.parseDate(t.dueDate) > today && Utils.parseDate(t.dueDate) <= in7);
-
-      const total = overdue.length + todayDue.length + weekDue.length;
-      const badge = document.getElementById('alertBadge');
-      if (badge) { badge.textContent = total; badge.style.display = total > 0 ? 'flex' : 'none'; }
-
-      const list = document.getElementById('alertList');
-      if (!list) return;
-      let html = '';
-      if (overdue.length) html += `<div class="alert-section alert-overdue"><strong>⚠️ Atrasadas (${overdue.length})</strong>${overdue.map(t=>`<div class="alert-item">${t.description||''} — ${Utils.money(t.value)} — ${t.person}</div>`).join('')}</div>`;
-      if (todayDue.length) html += `<div class="alert-section alert-today"><strong>📌 Vencem Hoje (${todayDue.length})</strong>${todayDue.map(t=>`<div class="alert-item">${t.description||''} — ${Utils.money(t.value)}</div>`).join('')}</div>`;
-      if (weekDue.length) html += `<div class="alert-section alert-week"><strong>📅 Esta Semana (${weekDue.length})</strong>${weekDue.map(t=>`<div class="alert-item">${t.description||''} — ${Utils.fmtDate?Utils.fmtDate(t.dueDate):t.dueDate} — ${Utils.money(t.value)}</div>`).join('')}</div>`;
-      if (!html) html = '<p style="padding:12px;color:#94a3b8">Nenhum alerta no momento.</p>';
-      list.innerHTML = html;
-    }
-  };
-
-  App.Transactions.init();
-  App.Goals.init();
-  App.Patrimony.init();
-  App.Backup.init();
-  App.Dashboard.load();
-  App.Insights.load();
-  App.Calendar.load();
+  document.addEventListener('click', e => {
+    if (panel && panel.style.display !== 'none' && !panel.contains(e.target)) panel.style.display = 'none';
+  });
 });
+
+App.Alerts = {
+  refresh() {
+    const pend = Utils.collapseCards((App.Transactions ? App.Transactions.getAll() : [])
+      .filter(t => t.type === 'expense' && t.status !== 'paid' && t.dueDate));
+    const today = Utils.isoToday();
+    const in7d = new Date(); in7d.setDate(in7d.getDate() + 7);
+    const in7 = `${in7d.getFullYear()}-${String(in7d.getMonth()+1).padStart(2,'0')}-${String(in7d.getDate()).padStart(2,'0')}`;
+
+    const overdue  = pend.filter(t => t.status === 'overdue');
+    const todayDue = pend.filter(t => t.status !== 'overdue' && t.dueDate === today);
+    const weekDue  = pend.filter(t => t.status !== 'overdue' && t.dueDate > today && t.dueDate <= in7);
+
+    const total = overdue.length + todayDue.length + weekDue.length;
+    const badge = document.getElementById('alertBadge');
+    if (badge) { badge.textContent = total > 99 ? '99+' : total; badge.style.display = total > 0 ? 'flex' : 'none'; }
+
+    const list = document.getElementById('alertList');
+    if (!list) return;
+    const item = (t, showDate) => `<div class="alert-item">
+      <div>${Utils.esc(t.description || 'Sem descrição')}<small>${Utils.esc(Utils.personLabel(t.person))}${showDate ? ' · ' + Utils.fmtDate(t.dueDate) : ''}</small></div>
+      <span>${Utils.money(t.value)}</span></div>`;
+    const section = (cls, icon, title, arr, showDate) => arr.length ? `<div class="alert-section ${cls}">
+      <div class="alert-section-title">${Utils.icon(icon)}${title} · ${arr.length}</div>
+      ${arr.map(t => item(t, showDate)).join('')}</div>` : '';
+
+    let html = section('alert-overdue', 'alert', 'Atrasadas', overdue, true)
+             + section('alert-today', 'clock', 'Vencem hoje', todayDue, false)
+             + section('alert-week', 'calendar', 'Próximos 7 dias', weekDue, true);
+    if (!html) html = `<div class="alert-empty">${Utils.icon('check-circle')}<div><strong>Tudo em dia</strong></div>Nenhuma conta exigindo atenção.</div>`;
+    list.innerHTML = html;
+  }
+};

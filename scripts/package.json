@@ -1,0 +1,8 @@
+{
+  "name": "financascasal-lembretes",
+  "private": true,
+  "description": "Envia notificações push diárias de contas a vencer (roda no GitHub Actions)",
+  "dependencies": {
+    "firebase-admin": "^12.7.0"
+  }
+}

@@ -1,29 +1,39 @@
 App.Backup = (() => {
   function init() {
-    const btnEx  = document.getElementById('btnExportBackup');
-    const btnIm  = document.getElementById('btnImportBackup');
+    const btnPdf = document.getElementById('btnExportPDF');
     const fileIn = document.getElementById('importFileInput');
+    if (btnPdf) btnPdf.onclick = exportPDF;
 
-    // ✅ Exportar como PDF (relatório completo)
-    if (btnEx) btnEx.onclick = exportPDF;
-
-    if (btnIm) btnIm.onclick = () => fileIn && fileIn.click();
+    // Importação de backup: somente conta administradora
     if (fileIn) fileIn.onchange = e => {
       const file = e.target.files[0];
-      if (!file) return;
+      if (!file || !App.Auth.isAdmin()) return;
       const reader = new FileReader();
       reader.onload = async ev => {
         try {
           const data = JSON.parse(ev.target.result);
-          await DB.importAll(data);
-          App.UI.toast('Backup importado com sucesso!');
-          fileIn.value = '';
+          if (!confirm('Importar este backup para a conta atual? Registros com o mesmo ID serão substituídos.')) return;
+          const n = await DB.importAll(data, { guilherme: 'p1', andressa: 'p2' });
+          App.UI.toast(`Backup importado: ${n} registros.`);
         } catch(err) {
+          console.error(err);
           App.UI.toast('Erro ao importar backup.', 'error');
-        }
+        } finally { fileIn.value = ''; }
       };
       reader.readAsText(file);
     };
+  }
+
+  function pickImport() {
+    if (!App.Auth.isAdmin()) return;
+    document.getElementById('importFileInput')?.click();
+  }
+
+  async function exportBackup() {
+    if (!App.Auth.isAdmin()) return;
+    const data = await DB.exportAll();
+    Utils.download(`backup-financascasal-${Utils.isoToday()}.json`, JSON.stringify(data, null, 2));
+    App.UI.toast('Backup exportado!');
   }
 
   async function exportPDF() {
@@ -38,7 +48,7 @@ App.Backup = (() => {
     const month = App.currentMonth || Utils.currentMonthKey();
     const monthName = Utils.monthLabel(month);
     const txMonth = transactions.map(tx => ({ ...tx, status: Utils.checkOverdue(tx) }))
-                                .filter(t => Utils.monthKey(t.date || t.dueDate) === month);
+                                .filter(t => Utils.txMonth(t) === month);
 
     const income  = txMonth.filter(t => t.type === 'income');
     const expense = txMonth.filter(t => t.type === 'expense');
@@ -54,8 +64,8 @@ App.Backup = (() => {
     const forecast     = totalIncome - totalPaid - totalPending - totalOverdue;
     const totalPatrimony = patrimony.reduce((a,b)=>a+Number(b.value||0), 0);
 
-    const byPerson = ['casal','guilherme','andressa'].map(p => ({
-      name: { casal:'Casal', guilherme:'Guilherme', andressa:'Andressa' }[p],
+    const byPerson = Utils.PERSONS.map(p => ({
+      name: Utils.esc(Utils.personLabel(p)),
       income:  income.filter(t=>t.person===p).reduce((a,b)=>a+Number(b.value||0),0),
       expense: expense.filter(t=>t.person===p).reduce((a,b)=>a+Number(b.value||0),0)
     }));
@@ -70,9 +80,9 @@ App.Backup = (() => {
 
     const txRows = (list, type) => list.map(t => `
       <tr class="${t.status==='overdue'?'row-overdue':''}">
-        <td>${t.description||'-'}</td>
+        <td>${Utils.esc(t.description||'-')}</td>
         <td>${Utils.catLabel(t.category)||'-'}</td>
-        <td>${{casal:'Casal',guilherme:'Guilherme',andressa:'Andressa'}[t.person]||t.person}</td>
+        <td>${Utils.esc(Utils.personLabel(t.person))}</td>
         <td>${Utils.fmtDate(t.dueDate||t.date)}</td>
         <td class="${type==='income'?'val-income':'val-expense'}">${type==='income'?'+':'-'}${Utils.money(t.value)}</td>
         <td><span class="badge-${t.status||'paid'}">${{paid:'Pago',pending:'Pendente',overdue:'Atrasado'}[t.status]||'-'}</span></td>
@@ -86,10 +96,10 @@ App.Backup = (() => {
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   body { font-family:'Segoe UI',Arial,sans-serif; background:#fff; color:#1a1a2e; font-size:13px; padding:32px; }
-  h1 { font-size:26px; font-weight:800; color:#7C3AED; margin-bottom:4px; }
+  h1 { font-size:26px; font-weight:800; color:#5B4BF5; margin-bottom:4px; }
   .subtitle { color:#6b7280; font-size:14px; margin-bottom:32px; }
   .kpi-row { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:32px; }
-  .kpi { background:#f8f5ff; border-radius:12px; padding:16px; border-left:4px solid #7C3AED; }
+  .kpi { background:#f8f5ff; border-radius:12px; padding:16px; border-left:4px solid #5B4BF5; }
   .kpi.green { border-color:#10b981; background:#f0fdf4; }
   .kpi.red   { border-color:#ef4444; background:#fef2f2; }
   .kpi.yellow{ border-color:#f59e0b; background:#fffbeb; }
@@ -111,12 +121,12 @@ App.Backup = (() => {
   .badge-overdue { background:#fee2e2; color:#dc2626; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:700; }
   .person-row { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:24px; }
   .person-card { border:1px solid #e5e7eb; border-radius:10px; padding:14px; }
-  .person-name { font-weight:700; margin-bottom:8px; color:#7C3AED; }
+  .person-name { font-weight:700; margin-bottom:8px; color:#5B4BF5; }
   .person-line { display:flex; justify-content:space-between; font-size:13px; padding:3px 0; }
   .cat-row { display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #f3f4f6; }
   .goal-row { padding:10px 0; border-bottom:1px solid #f3f4f6; }
   .goal-bar-wrap { background:#e5e7eb; border-radius:99px; height:6px; margin:6px 0; }
-  .goal-bar { background:#7C3AED; border-radius:99px; height:6px; }
+  .goal-bar { background:#5B4BF5; border-radius:99px; height:6px; }
   .pat-row { display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #f3f4f6; }
   .footer { margin-top:40px; text-align:center; color:#9ca3af; font-size:12px; border-top:1px solid #e5e7eb; padding-top:16px; }
   @media print {
@@ -126,7 +136,7 @@ App.Backup = (() => {
 </style>
 </head>
 <body>
-<h1>💜 FinançasCasal — Relatório Financeiro</h1>
+<h1>FinançasCasal — Relatório Financeiro</h1>
 <div class="subtitle">Período: ${monthName} &nbsp;|&nbsp; Gerado em: ${now}</div>
 
 <div class="kpi-row">
@@ -192,5 +202,5 @@ ${patrimony.length ? `<h2>🏦 Patrimônio</h2>
     App.UI.toast('Relatório gerado! Abra e use Ctrl+P → Salvar como PDF 🖨️');
   }
 
-  return { init };
+  return { init, exportPDF, exportBackup, pickImport };
 })();
