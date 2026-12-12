@@ -1291,3 +1291,28 @@ body:not([data-screen="app"]) .sidebar-overlay { display: none !important; }
   .budget-field .form-control { width: 120px; }
   .invite-link { flex-direction: column; }
 }
+
+/* Convite de notificações */
+.np { text-align: center; }
+.np-art { position: relative; width: 84px; height: 84px; margin: 4px auto 18px; display: grid; place-items: center; }
+.np-bell { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; color: #fff;
+  background: linear-gradient(135deg, #7C6CFF, var(--primary)); box-shadow: 0 12px 28px -10px var(--primary); position: relative; z-index: 1;
+  animation: np-swing 2.4s ease-in-out infinite; }
+.np-bell .ico { width: 30px; height: 30px; }
+.np-ring { position: absolute; inset: 0; border-radius: 26px; border: 2px solid var(--primary); opacity: 0; animation: np-pulse 2.4s ease-out infinite; }
+.np-ring.r2 { animation-delay: 1.2s; }
+@keyframes np-pulse { 0% { transform: scale(.75); opacity: .55; } 100% { transform: scale(1.35); opacity: 0; } }
+@keyframes np-swing { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(10deg); } 80% { transform: rotate(-8deg); } 90% { transform: rotate(4deg); } }
+.np-lead { font-size: 15px; font-weight: 500; margin-bottom: 16px; line-height: 1.5; }
+.np-perks, .np-steps { list-style: none; text-align: left; display: grid; gap: 8px; margin-bottom: 20px; }
+.np-perks li, .np-steps li { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13.5px; }
+.np-perks .ico { width: 18px; height: 18px; color: var(--primary); flex-shrink: 0; }
+.np-steps b { width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center; background: var(--primary); color: #fff; font-size: 12px; flex-shrink: 0; }
+.np-steps .ico { width: 15px; height: 15px; vertical-align: -2px; color: var(--primary); }
+.np-footer { display: flex; flex-direction: column; gap: 6px; border: 0; padding: 0; margin: 0; }
+.np-footer .btn { height: 48px; font-size: 15px; }
+.np-later { height: 40px; color: var(--text-3); font-weight: 600; font-size: 14px; border-radius: 10px; }
+.np-later:hover { background: var(--surface-2); color: var(--text); }
+.np-note { font-size: 12px; color: var(--text-3); margin-top: 10px; line-height: 1.5; }
+.np-note b { color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .np-bell, .np-ring { animation: none; } }
